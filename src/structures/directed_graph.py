@@ -7,6 +7,7 @@ class DirectedGraph:
         self.outgoing = HashMap()
         self.incoming = HashMap()
         self.edge_count = 0
+        self.links = []
 
     def add_vertex(self, vertex):
         if not self.outgoing.contains(vertex):

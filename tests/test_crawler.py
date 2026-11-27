@@ -1,6 +1,22 @@
 import httpx
+import csv
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from src.crawler import crawl
+from src.crawler import crawl, get_retry_delay
+from src.reporting import write_report
+
+def serve_page(request):
+    root = Path(__file__).parent / "fixtures" / "site"
+    path = request.url.path
+    if path == "/manual":
+        return httpx.Response(301, headers={"Location": "/manual/"})
+    file = root / (path.lstrip("/") + ("index.html" if path.endswith("/") else ""))
+    if not file.is_file():
+        return httpx.Response(404)
+    content_type = "text/plain" if path == "/robots.txt" else "text/html"
+    return httpx.Response(200, headers={"Content-Type": content_type}, content=file.read_bytes())
+
 
 
 SITE = "https://akhmadjonoff.uz"
@@ -120,7 +136,7 @@ def test_saved_results():
     assert old["final_url"] == SITE + "/manual/"
     assert old["status_code"] == 200
     assert old["category"] == "ok"
-    assert old["reason"] == "Request succeeded"
+    assert old["reason"] == ""
     assert old["retryable"] is False
     assert old["retry_after"] is None
     assert not results.contains(SITE + "/manual/")
@@ -163,7 +179,7 @@ def test_saved_timeout():
     result = results.get(SITE + "/slow")
     assert result["status_code"] is None
     assert result["category"] == "unverified"
-    assert result["reason"] == "Request timed out"
+    assert result["reason"] == "timeout"
     assert results.size() == 1
     assert graph.edges() == []
 
@@ -252,7 +268,7 @@ def test_robots_blocks_pages_and_redirects():
         result = results.get(SITE + path)
         assert result["category"] == "skipped"
         assert result["status_code"] is None
-        assert result["reason"] == "Disallowed by robots.txt"
+        assert result["reason"] == "robots_disallowed"
         assert graph.has_edge(SITE + "/", SITE + path)
     assert results.size() == 3
 
@@ -293,13 +309,102 @@ def test_robots_timeout():
     assert results.get(SITE + "/")["status_code"] is None
 
 
-def test_html_robots_response():
-    pages = {SITE + "/robots.txt": "<!DOCTYPE html><html><body>Home page</body></html>"}
+def test_html_robots_response_has_no_rules():
+    pages = {
+        SITE + "/robots.txt": "<!DOCTYPE html><html><body>Home page</body></html>",
+        SITE + "/": '<a href="/missing">Missing</a>',
+        SITE + "/missing": httpx.Response(404),
+    }
 
     graph, results, requests = run_crawl(pages)
 
-    result = results.get(SITE + "/")
-    assert result["category"] == "skipped"
-    assert result["status_code"] is None
-    assert result["reason"] == "robots.txt returned an HTML page instead of rules"
-    assert requests == [SITE + "/robots.txt"]
+    assert results.get(SITE + "/")["category"] == "ok"
+    assert results.get(SITE + "/missing")["category"] == "broken"
+    assert requests == [SITE + "/robots.txt", SITE + "/", SITE + "/missing"]
+
+
+def test_retry_keeps_healthy_work_moving():
+    requests = []
+
+    def handler(request):
+        path = request.url.path
+        if path == "/robots.txt":
+            return httpx.Response(404)
+        requests.append(path)
+        if path == "/":
+            page = '<a href="/temporary">Temporary</a><a href="/healthy">Healthy</a>'
+            return httpx.Response(200, headers={"Content-Type": "text/html"}, text=page)
+        if path == "/temporary" and requests.count(path) == 1:
+            return httpx.Response(503, headers={"Retry-After": "1"})
+        if path == "/temporary":
+            return httpx.Response(
+                200, headers={"Content-Type": "text/html"}, text='<a href="/notes">Notes</a>'
+            )
+        return httpx.Response(200)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        graph, results = crawl(SITE + "/", client)
+
+    assert requests == ["/", "/temporary", "/healthy", "/temporary", "/notes"]
+    assert results.get(SITE + "/temporary")["category"] == "ok"
+    assert results.size() == 4
+
+
+def test_retry_limit_and_permanent_errors():
+    cases = [(429, 2), (503, 2), (404, 1), (410, 1), (403, 1), (500, 1)]
+    for status, attempts in cases:
+        pages = {SITE + "/": httpx.Response(status, headers={"Retry-After": "0"})}
+
+        graph, results, requests = run_crawl(pages)
+
+        assert requests.count(SITE + "/") == attempts
+        assert results.size() == 1
+        assert results.get(SITE + "/")["status_code"] == status
+
+
+def test_retry_after_limits():
+    cases = [
+        (None, 1.0), ("0", 0.0), ("5", 5.0), ("6", None),
+        ("Mon, 23 Nov 2026 20:00:00 GMT", None),
+        ("bad", None), ("-1", None), ("nan", None), ("inf", None),
+    ]
+    for header, expected in cases:
+        assert get_retry_delay({"retryable": True, "retry_after": header}) == expected
+    assert get_retry_delay({"retryable": False, "retry_after": None}) is None
+
+
+def test_local_demo_and_csv():
+    requests = []
+
+    def handler(request):
+        requests.append(request.url.path)
+        return serve_page(request)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        graph, results = crawl(SITE + "/index.html", client)
+    with TemporaryDirectory() as directory:
+        output = Path(directory) / "broken_links.csv"
+        counts = write_report(graph, results, output)
+        with output.open(newline="", encoding="utf-8") as file:
+            rows = list(csv.DictReader(file))
+
+    assert results.size() == 4
+    assert counts["working"] == 3
+    assert counts["not_working"] == 3
+    assert requests.count("/missing") == 1
+    assert len(rows) == 6
+    broken = [row for row in rows if row["status"] == "not_working"]
+    assert len(broken) == 3
+    assert {row["source_url"] for row in broken} == {SITE + "/faq.html", SITE + "/guide.html"}
+    for row in broken:
+        assert row["target_url"] == SITE + "/missing"
+        assert row["status_code"] == "404"
+
+
+def test_local_manual_redirect():
+    with httpx.Client(transport=httpx.MockTransport(serve_page)) as client:
+        graph, results = crawl(SITE + "/manual", client)
+
+    assert results.size() == 2
+    assert results.get(SITE + "/manual")["final_url"] == SITE + "/manual/"
+    assert results.get(SITE + "/manual/notes.html")["category"] == "ok"

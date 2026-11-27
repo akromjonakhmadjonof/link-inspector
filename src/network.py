@@ -1,0 +1,91 @@
+import ssl
+from time import monotonic, sleep
+
+import httpx
+
+from .urls import host_allowed, resolve_url
+
+
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+REDIRECT_CODES = (301, 302, 303, 307, 308)
+MAX_REDIRECTS = 5
+
+
+class FetchError(httpx.RequestError):
+    def __init__(self, error, response=None):
+        super().__init__(error)
+        self.response = response
+
+
+def time_left(deadline):
+    if deadline is None:
+        return None
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        raise FetchError("time_limit")
+    return remaining
+
+
+def get_response(client, url, deadline=None):
+    remaining = time_left(deadline)
+    timeout = client.timeout.as_dict()
+    if remaining is not None:
+        timeout = {key: min(value, remaining) if value is not None else remaining
+                   for key, value in timeout.items()}
+    with client.stream("GET", url, follow_redirects=False, timeout=httpx.Timeout(**timeout)) as response:
+        chunks = []
+        size = 0
+        for chunk in response.iter_bytes():
+            time_left(deadline)
+            size += len(chunk)
+            if size > MAX_RESPONSE_BYTES:
+                raise FetchError("response_too_large", response)
+            chunks.append(chunk)
+        time_left(deadline)
+        headers = response.headers.copy()
+        headers.pop("content-encoding", None)
+        headers.pop("content-length", None)
+        return httpx.Response(response.status_code, headers=headers,
+                              content=b"".join(chunks), request=response.request)
+
+
+def fetch(client, url, allowed_hosts=None, deadline=None, can_fetch=None, pause=0):
+    visited = {url}
+    while True:
+        try:
+            time_left(deadline)
+            if not host_allowed(url, allowed_hosts):
+                return None, url, "outside_scope"
+            if can_fetch is not None:
+                allowed, error = can_fetch(url)
+                if not allowed:
+                    return None, url, error
+            remaining = time_left(deadline)
+            if pause:
+                sleep(pause if remaining is None else min(pause, remaining))
+            response = get_response(client, url, deadline)
+        except FetchError as error:
+            return error.response, url, str(error)
+        except httpx.TimeoutException:
+            error = "time_limit" if deadline is not None and monotonic() >= deadline else "timeout"
+            return None, url, error
+        except (httpx.RequestError, httpx.InvalidURL) as error:
+            cause = error
+            while cause is not None:
+                if isinstance(cause, ssl.SSLError):
+                    return None, url, "tls_error"
+                cause = cause.__cause__
+            return None, url, "connection_error" if isinstance(error, httpx.ConnectError) else "request_error"
+
+        if response.status_code not in REDIRECT_CODES:
+            return response, url, ""
+        location = response.headers.get("location", "").strip()
+        target = url if location.startswith("#") else resolve_url(location, url)
+        if target is None:
+            return response, url, "invalid_redirect"
+        if target in visited:
+            return response, url, "redirect_loop"
+        if len(visited) > MAX_REDIRECTS:
+            return response, url, "redirect_limit"
+        visited.add(target)
+        url = target

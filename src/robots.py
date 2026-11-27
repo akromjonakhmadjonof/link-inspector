@@ -1,51 +1,35 @@
-from time import sleep
 from urllib.parse import urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 
-import httpx
-
+from .network import fetch
 from .urls import get_origin
 
 
 class Robots:
-    def __init__(self, client):
+    def __init__(self, client, allowed_hosts=None, deadline=None):
         self.client = client
+        self.allowed_hosts = allowed_hosts
+        self.deadline = deadline
         self.rules = {}
         self.user_agent = client.headers.get("User-Agent", "CourseLinkChecker")
-
-    def get(self, url):
-        sleep(0.1)
-        return self.client.get(url, follow_redirects=False)
 
     def can_fetch(self, url):
         origin = get_origin(url)
         if origin not in self.rules:
             parts = urlsplit(url)
             robots_url = urlunsplit((parts.scheme, parts.netloc, "/robots.txt", "", ""))
-            parser = RobotFileParser(robots_url)
-            reason = ""
-            try:
-                response = self.get(robots_url)
-            except (httpx.RequestError, httpx.InvalidURL):
-                parser = None
-                reason = "Could not read robots.txt"
-            else:
-                if 200 <= response.status_code < 300:
-                    if response.text.lstrip().lower().startswith(("<!doctype html", "<html")):
-                        parser = None
-                        reason = "robots.txt returned an HTML page instead of rules"
-                    else:
-                        parser.parse(response.text.splitlines())
-                elif response.status_code in (404, 410):
-                    parser.parse([])
-                else:
-                    parser = None
-                    reason = "Could not read robots.txt (HTTP " + str(response.status_code) + ")"
-            self.rules[origin] = parser, reason
+            response, final_url, error = fetch(self.client, robots_url, self.allowed_hosts,
+                                              self.deadline, pause=0.1)
+            parser = None
+            if not error and (200 <= response.status_code < 300 or response.status_code in (404, 410)):
+                parser = RobotFileParser(robots_url)
+                lines = response.text.lstrip("\ufeff").splitlines() if response.status_code < 300 else []
+                parser.parse(lines)
+            self.rules[origin] = parser, "time_limit" if error == "time_limit" else "robots_unavailable"
 
-        parser, reason = self.rules[origin]
+        parser, error = self.rules[origin]
         if parser is None:
-            return False, reason
+            return False, error
         if not parser.can_fetch(self.user_agent, url):
-            return False, "Disallowed by robots.txt"
+            return False, "robots_disallowed"
         return True, ""

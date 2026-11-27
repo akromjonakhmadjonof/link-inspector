@@ -48,43 +48,42 @@ class BinarySearchTree:
         return False
 
     def remove(self, value):
-        self.root = self._remove(self.root, value)
-
-    def _remove(self, node, value):
+        parent = None
+        node = self.root
+        while node is not None and node.value != value:
+            parent = node
+            node = node.left if value < node.value else node.right
         if node is None:
             raise KeyError(value)
-
-        if value < node.value:
-            node.left = self._remove(node.left, value)
-        elif value > node.value:
-            node.right = self._remove(node.right, value)
+        if node.left is not None and node.right is not None:
+            parent = node
+            successor = node.right
+            while successor.left is not None:
+                parent = successor
+                successor = successor.left
+            node.value = successor.value
+            node = successor
+        child = node.left if node.left is not None else node.right
+        if parent is None:
+            self.root = child
+        elif parent.left is node:
+            parent.left = child
         else:
-            if node.left is None:
-                self.count -= 1
-                return node.right
-            if node.right is None:
-                self.count -= 1
-                return node.left
-
-            smallest = node.right
-            while smallest.left is not None:
-                smallest = smallest.left
-
-            node.value = smallest.value
-            node.right = self._remove(node.right, smallest.value)
-
-        return node
+            parent.right = child
+        self.count -= 1
 
     def to_list(self):
         values = []
-        self._inorder(self.root, values)
-        return values
-
-    def _inorder(self, node, values):
-        if node is not None:
-            self._inorder(node.left, values)
+        stack = []
+        node = self.root
+        while node is not None or stack:
+            while node is not None:
+                stack.append(node)
+                node = node.left
+            node = stack.pop()
             values.append(node.value)
-            self._inorder(node.right, values)
+            node = node.right
+        return values
 
     def size(self):
         return self.count

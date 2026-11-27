@@ -65,8 +65,8 @@ def test_status_categories():
 
 def test_request_failure_after_redirect():
     cases = [
-        (httpx.ReadTimeout, "Request timed out"),
-        (httpx.ConnectError, "Could not complete the request"),
+        (httpx.ReadTimeout, "timeout"),
+        (httpx.ConnectError, "connection_error"),
     ]
     for error, reason in cases:
         def handler(request):
@@ -82,6 +82,8 @@ def test_request_failure_after_redirect():
         assert result["status_code"] is None
         assert result["category"] == "unverified"
         assert result["reason"] == reason
+        assert result["retryable"] is True
+        assert result["retry_after"] is None
         assert html is None
 
 
@@ -97,7 +99,7 @@ def test_invalid_redirect():
 
         assert result["status_code"] == 302
         assert result["category"] == "unverified"
-        assert "location" in result["reason"]
+        assert result["reason"] == "invalid_redirect"
         assert html is None
 
 
@@ -127,7 +129,7 @@ def test_redirect_loop():
     assert paths == ["/start", "/other"]
     assert result["final_url"] == "https://akhmadjonoff.uz/other"
     assert result["category"] == "unverified"
-    assert result["reason"] == "Redirect loop"
+    assert result["reason"] == "redirect_loop"
     assert html is None
 
 

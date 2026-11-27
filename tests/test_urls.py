@@ -86,12 +86,13 @@ def test_command_rejects_invalid_start():
         assert result.stdout == ""
 
 
-def test_command_uses_normalized_start():
+def test_command_help():
     result = subprocess.run(
-        [sys.executable, "-m", "src.main", "HTTPS://AKHMADJONOFF.UZ:443#top"],
+        [sys.executable, "-m", "src.main", "--help"],
         capture_output=True,
         text=True,
     )
     assert result.returncode == 0
-    assert result.stdout == "https://akhmadjonoff.uz/\n"
+    assert "start_url" in result.stdout
+    assert "Check a website" in result.stdout
     assert result.stderr == ""

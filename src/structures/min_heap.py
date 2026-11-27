@@ -11,9 +11,7 @@ class MinHeap:
             if self.items[parent] <= self.items[index]:
                 break
 
-            temp = self.items[parent]
-            self.items[parent] = self.items[index]
-            self.items[index] = temp
+            self.items[parent], self.items[index] = self.items[index], self.items[parent]
             index = parent
 
     def pop(self):
@@ -33,16 +31,13 @@ class MinHeap:
             right = left + 1
             smaller = left
 
-            if right < len(self.items):
-                if self.items[right] < self.items[left]:
-                    smaller = right
+            if right < len(self.items) and self.items[right] < self.items[left]:
+                smaller = right
 
             if self.items[index] <= self.items[smaller]:
                 break
 
-            temp = self.items[index]
-            self.items[index] = self.items[smaller]
-            self.items[smaller] = temp
+            self.items[index], self.items[smaller] = self.items[smaller], self.items[index]
             index = smaller
 
         return smallest

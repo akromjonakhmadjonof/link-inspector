@@ -9,13 +9,9 @@ class Queue:
         self.linked_list.append(value)
 
     def dequeue(self):
-        if self.is_empty():
-            raise IndexError("The queue is empty")
         return self.linked_list.pop_front()
 
     def peek(self):
-        if self.is_empty():
-            raise IndexError("The queue is empty")
         return self.linked_list.peek()
 
     def is_empty(self):

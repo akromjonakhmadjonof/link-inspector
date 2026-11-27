@@ -3,9 +3,7 @@ class HashMap:
         if not isinstance(capacity, int) or capacity < 1:
             raise ValueError("Capacity must be a positive integer")
 
-        self.buckets = []
-        for i in range(capacity):
-            self.buckets.append([])
+        self.buckets = [[] for _ in range(capacity)]
         self.count = 0
 
     def put(self, key, value):
@@ -55,10 +53,7 @@ class HashMap:
 
     def _resize(self):
         old_buckets = self.buckets
-        self.buckets = []
-
-        for i in range(len(old_buckets) * 2):
-            self.buckets.append([])
+        self.buckets = [[] for _ in range(len(old_buckets) * 2)]
 
         self.count = 0
         for bucket in old_buckets:

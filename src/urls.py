@@ -6,7 +6,7 @@ def normalize_url(url):
         return None
 
     url = url.strip()
-    if not url or any(character.isspace() for character in url):
+    if not url or any(character.isspace() or ord(character) < 32 or ord(character) == 127 for character in url):
         return None
     if "\\" in url:
         return None
@@ -54,7 +54,7 @@ def resolve_url(href, page_url):
     href = href.strip()
     if not href or href.startswith("#"):
         return None
-    if any(character.isspace() for character in href) or "\\" in href:
+    if any(character.isspace() or ord(character) < 32 or ord(character) == 127 for character in href) or "\\" in href:
         return None
 
     base_url = normalize_url(page_url)
@@ -87,3 +87,7 @@ def get_origin(url):
 def same_origin(first_url, second_url):
     origin = get_origin(first_url)
     return origin is not None and origin == get_origin(second_url)
+
+
+def host_allowed(url, allowed_hosts):
+    return allowed_hosts is None or urlsplit(url).hostname in allowed_hosts

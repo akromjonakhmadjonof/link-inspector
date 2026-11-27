@@ -1,191 +1,165 @@
-# Website Broken-Link Checker
+# Link Inspector
 
-**CMPSC 462 — Data Structures | Honors Option**
+CMPSC 462 Data Structures Honors Option
 
+## Abstract
 
-This project builds a command-line website auditing tool around student-written data structures.
+Link Inspector checks website links and writes a CSV showing which pages need
+attention. It uses student-written data structures to avoid duplicate jobs,
+record link sources, store results and schedule one retry for temporary failures.
 
-## 1. Abstract
+## Problem
 
-Broken hyperlinks interrupt navigation and leave website maintainers with an incomplete picture of what needs repair. Checking a destination is only part of the problem: a useful checker must also identify the pages that contain the link, avoid repeatedly checking the same destination, and distinguish a missing page from a temporary or restricted response.
+A missing URL can appear on several pages. Checking the destination once should
+still identify every page that links to it. Cycles, repeated links, redirects,
+restricted pages and temporary failures also need different handling.
 
-The proposed system will discover hyperlinks, check their HTTP outcomes, and produce a report connecting each problematic destination to its source pages. A custom linked queue will manage traversal, a custom hash map and hash set will manage lookup and deduplication, and a directed graph will retain link relationships, min-heap will schedule delayed retries. HTTP and HTML libraries will provide networking and parsing.
+Each anchor occurrence gets its own CSV row, including repeated destinations
+and working links. Network jobs are deduplicated separately.
 
-Evaluation will examine correctness, execution time, and Python memory allocations using controlled websites and repeatable synthetic workloads. The intended outcome is a usable utility and an explanation of the tradeoffs behind its design.
+## Solution
 
-## 2. Problem Statement
+The command validates a starting HTTP or HTTPS URL, checks robots rules and
+processes a linked queue in breadth-first order. The successful starting URL's
+final origin sets the site boundary. External destinations are checked once,
+and their HTML links are not expanded.
 
-A flat collection of URLs can answer whether particular destinations respond. It does not, by itself, preserve every location where a destination appears.
+Each parsed link is recorded before checking whether its destination already
+has a job. Results retain the originally scheduled URL even after a redirect.
+The checker distinguishes ok, broken, restricted, rate-limited, server-error,
+unverified and skipped outcomes.
 
-For example, both an About page and a Products page may link to the same missing Contact page. The destination should have one primary check job, while the report should identify both source pages. A website may also contain cycles, repeated navigation links, redirects, and URLs that differ only in their fragment.
+Timeouts, connection failures, HTTP 429 and HTTP 503 can receive one retry.
+Other queued URLs proceed while a retry waits. Short numeric Retry-After
+values up to five seconds are respected. Longer waits and invalid values need
+manual follow-up. Requests have a fixed 0.1-second pause and five-second timeout,
+and a check follows at most five redirects. Robots redirects are also bounded
+to five hops. Each response is limited to 2 MiB of decoded content.
 
-The project addresses four practical problems:
+The CSV columns are:
+`source_url,link_text,href,target_url,final_url,status,status_code,content_type,error`.
+Rows follow page discovery and anchor order. Only `<a>` elements are recorded;
+buttons, images and other controls are excluded. The starting URL is used to
+find anchors and is not added as a synthetic link row.
 
-1. Avoid duplicate primary check jobs and repeated traversal through cycles.
-2. Preserve all discovered source-to-destination relationships.
-3. Classify observed outcomes accurately instead of calling every unsuccessful request a broken link.
-4. Bound the crawl and explain which parts of the site were checked, skipped, or left unresolved.
+- `working`: successful HTTP response with a nonempty HTML body.
+- `not_working`: HTTP/network error, empty or invalid link, empty response,
+  or a non-HTML response. Error codes explain the result.
+- `not_checked`: excluded by host scope, robots or crawl limits, an unsupported
+  scheme such as `mailto:`, or a fragment-only destination such as `#section`.
 
-## 3. Objectives and Research Questions
+`href` keeps the original attribute; `link_text` contains the text inside the
+anchor. Missing hrefs use `missing_href`; empty hrefs and `#` use `empty_link`.
+HTTP errors use `http_error` with the actual status code. Successful PDFs and
+other non-HTML resources use `non_html_response`, keeping their HTTP status
+and content type. This is an HTML-link dataset: a downloadable PDF can be
+reachable yet fail its HTML requirement. Response bodies are not stored.
+Blank HTTP fields mean no response was received for that anchor.
+Working rows have an empty error field. A page without anchors adds no rows;
+the terminal explicitly reports this. A failed starting page is also reported
+in the terminal and produces a nonzero exit code without inventing an anchor.
+Text whitespace is normalized, and image-only anchors keep an empty text field.
+TLS errors use `tls_error`; connection failures use `connection_error`;
+other interrupted or invalid responses use `request_error`.
 
-### Objectives
+## Data Structures
 
-- Build a working checker that accepts a starting URL and explicit crawl limits.
-- Implement the queue, hash map, hash set, and graph representation in student code.
-- Report problematic URLs with their source pages and observed evidence.
-- Export reusable CSV and JSON results.
-- Demonstrate the program and explain its data structures in a report and presentation.
+- Linked list holds queue nodes with head and tail references.
+- Queue chooses the next ordinary job in first-in, first-out order.
+- Hash set marks normalized URLs before they enter the queue.
+- Hash map stores final results under the originally requested URL.
+- Directed graph stores distinct incoming and outgoing links.
+- Min-heap selects the retry with the earliest due time.
+- Binary search tree is compared with the hash set in the lookup benchmark.
 
-### Research questions
+Average hash lookup is O(1), queue operations are O(1), and heap changes are
+O(log R) for R pending retries. Graph storage is O(V + E) for V URLs and E
+links, plus O(K) anchor records. Producing K CSV rows is O(K). Network waiting and
+HTML parsing add their own costs.
 
-1. How does hash-based deduplication compare with searching a list as the number of discovered links grows?
-2. How does storing incoming graph edges affect the cost of finding every source of a broken link?
-3. What time and memory costs arise from retaining both outgoing and incoming links?
-4. If retries are implemented, how does a min-heap compare with repeatedly searching a list for the next due retry?
+## Evaluation
 
-These are questions to investigate. The project does not assume the custom implementations will outperform Python's built-in containers.
+The test suite covers URL rules, redirects, HTML links, queue order, duplicate
+jobs, cycles, source attribution, robots rules, retries and CSV output. Tests
+use simple functions, assertions and loops. Every test URL uses
+`akhmadjonoff.uz` or `www.akhmadjonoff.uz`.
 
-## 4. Proposed Solution
+The fixture tests read local HTML files through HTTPX MockTransport using
+your domain URLs. It makes no network requests. This replaces the guide's
+localhost server to follow the requested test-domain restriction.
 
-The user supplies a starting URL. The checker processes reachable pages within the selected scope and records what it discovers.
+The benchmark uses sizes 100, 250 and 500, sorted and shuffled insertion,
+seed 462 and three repetitions. It checks correctness before timing and
+records median build and lookup times in milliseconds. Queries are half
+present and half absent. Both structures receive identical inputs.
 
-The workflow is:
+Live output is saved to `output/links.csv`; benchmark output is separate.
+The written report and presentation notes are kept in the sibling `steps`
+folder as `REPORT.md` and `DEMO.md`, outside this repository.
 
-1. Validate the configuration and starting URL.
-2. Resolve each extracted hyperlink against the document's effective URL and HTML base URL, if present.
-3. Record its source relationship even if the destination was discovered earlier.
-4. Admit eligible, previously unseen destinations into the queue.
-5. Request each admitted destination and record its HTTP or network outcome.
-6. Extract links from eligible HTML responses.
-7. Continue until the work is exhausted or a configured limit is reached.
-8. Generate a report from the final graph and result records.
+## Limitations
 
-A destination is scheduled once for its primary job. Redirect requests, permitted retries, and optional browser rendering can create additional network requests; these are counted separately.
+Only links in HTML anchors are discovered. JavaScript rendering, images,
+forms, authentication and fragment-target validation are outside this version.
+A timeout is unverified and does not establish that a page is missing.
 
-### Why retain a graph?
+Robots rules and redirects can limit coverage. Successful robots responses
+are parsed for valid rules regardless of content type; unrecognized lines are
+ignored. A fallback page with no rules does not block crawling. Network
+failures and server errors fetching robots rules still skip that origin.
+The program processes requests sequentially and schedules at most 1,000 URLs
+by default. Out-of-scope URLs do not consume this allowance. Use `--max-urls`
+to adjust it. There is also a 300-second scan budget, configurable with
+`--max-seconds`. Requests, redirects, streamed reads and retry waits share
+that deadline. Pending links become `not_checked` with `time_limit`; URL-limit
+exclusions use `crawl_limit`. These scans are incomplete. The deadline is
+cooperative: an operating-system call or HTML parsing can finish after it;
+this is not a separate process forcibly terminated at an exact instant.
 
-The graph is a directed record of hyperlinks. Vertices represent normalized URLs, and edges represent links found in pages. Incoming edges answer, "Which checked pages contain this destination?"
+Live testing is restricted to your domain and its canonical www address.
+The November 27, 2026 live check reached the homepage and resume PDF after
+following the robots redirect. The homepage has three `href="#"` social
+placeholders, which are reported as three separate `empty_link` rows.
+The resume PDF is reported as `non_html_response` with HTTP 200.
+Placeholder links have no destination to request; JavaScript click behavior
+is not evaluated. They are not classified as HTTP 404 errors.
+The fixture tests use local files and does not claim those pages exist
+on the public website.
 
-The graph can be implemented as outgoing and incoming adjacency maps. A separate graph class provides a clear interface, but the useful information is the adjacency data itself. The graph is not required merely to send HTTP requests.
+## How to Run
 
-For example, if /about and /products both link to /contact, the incoming neighbors of /contact contain both source URLs. The report can therefore identify both places that need attention.
+Use Python 3.10 or newer. Final verification records the exact tested version
+in the external report.
 
-## 5. Scope
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m pytest -q
+python -m benchmarks.lookup
+```
 
-### Required baseline
+The benchmark writes `output/lookup-results.csv` with 12 measured rows.
 
-- Command-line execution.
-- Public HTTP and HTTPS URLs.
-- A finite crawl of hyperlinks in HTML anchor elements.
-- Internal traversal within the canonical starting origin.
-- Relative URL resolution and conservative normalization.
-- Custom queue, hash map, hash set, and directed graph.
-- HTTP outcome classification, bounded redirects, and timeouts.
-- Robots policy checks and request pacing.
-- Source attribution for every retained hyperlink.
-- CSV and JSON reports, correctness tests, and controlled benchmarks.
+For a live scan, run the command with the website you want to check.
+The application's normal scan also checks discovered external destinations.
+Use repeated `--allowed-host` options to enforce a hostname restriction on
+pages, redirects, and robots requests. Without these options, external
+destinations are still checked. The client ignores environment proxy settings.
 
-The canonical starting origin is the scheme, host, and effective port of the seed's permitted final destination. Subsequent redirects may be checked, but HTML from another origin is not expanded into a new crawl.
+```bash
+python -m src.main https://akhmadjonoff.uz/ --allowed-host akhmadjonoff.uz --allowed-host www.akhmadjonoff.uz --max-urls 50 --max-seconds 60
+```
 
-### Planned extensions, after the baseline works
+The command creates `output/` in the current working directory and writes
+`output/links.csv`. Use `--output books_links.csv` to save
+`output/books_links.csv`. An explicit directory or absolute path is honored,
+and missing parent directories are created. Generated reports are ignored by Git. Exit codes are 0 for a clean
+scan, 1 for links that fail the HTML requirement, and 2 for incomplete scans, invalid arguments, or
+report-writing failures. Use `python -m src.main --help` for all options.
 
-- Checking external destinations without recursively crawling external websites.
-- Delayed retries using a custom min-heap.
-- Bounded concurrent requests.
-- An optional Playwright mode for JavaScript-generated links.
-
-### Outside the initial scope
-
-Authentication, form submission, automatic website repair, distributed crawling, a hosted dashboard, database persistence, SEO scoring, image/script asset auditing, and fragment-target validation are outside the initial scope. The initial checker also does not infer "soft 404" pages from their text.
-
-A trie, a tree, or other additional structure should be introduced only with a concrete feature or experiment. The project does not require every structure covered in the course.
-
-## 6. Data Structures and Responsibilities
-
-| Structure | Student implementation | Responsibility |
-|---|---|---|
-| Singly linked list | Nodes plus head and tail references | Underlying storage for the FIFO queue. |
-| Queue | Enqueue, dequeue, size, and empty checks | Manage URLs waiting for their primary job. |
-| Hash map | Bucket array, separate chaining, lookup, insertion/update, deletion, and resizing | Store URL records, check results, and adjacency indexes. |
-| Hash set | A wrapper over the custom hash map | Track discovered URLs and unique neighbors. |
-| Directed graph | Custom maps of custom neighbor sets | Store incoming and outgoing hyperlink relationships. |
-| Min-heap, extension | Array-backed heap with sift-up and sift-down | Select the earliest scheduled retry. |
-
-Lists may be used as backing arrays, and Python's hash function may compute hashes. Python dictionaries, sets, deque, heapq, or a graph library must not replace the custom structures in the project operations being evaluated. They may be used by dependencies, for ordinary configuration/serialization, and as reference implementations in tests or benchmarks.
-
-The graph adds a relationship before the discovery check decides whether another fetch is necessary. Finding a new source for an already-checked URL must still update the graph.
-
-## 7. Technology Stack
-
-| Tool | Purpose |
-|---|---|
-| Python | Application logic and custom structures. Select a supported Python version and record the tested version. |
-| HTTPX | HTTP requests, response inspection, connection reuse, and the later asynchronous transport. [1][2] |
-| Beautiful Soup | HTML parsing and hyperlink extraction. Start with Python's built-in HTML parser. [3] |
-| Typer | Command-line options and help. [4] |
-| Rich | Terminal progress and readable result summaries. [5] |
-| pytest | Structure, component, and integration tests. [6] |
-| pytest-asyncio | Tests for the later asynchronous implementation. [7] |
-| Playwright, optional | Render JavaScript-generated page content in a browser. [8] |
-| Python standard library | URL parsing, robots parsing, records, logging, CSV/JSON export, timing, and allocation measurements. [9][10] |
-
-The student's queue and indexes manage the crawl. HTTPX and Playwright perform network/browser work; Beautiful Soup supplies the parsed HTML tree. Library-owned internal structures are not claimed as student implementations.
-
-## 10. Reports and User Interaction
-
-The planned CLI will expose the starting URL, crawl limits, pacing, output location, and optional extension modes. Exact executable names and setup commands must be documented after implementation and verified from a clean environment.
-
-The terminal summary should show:
-
-- Retained unique URLs, completed primary jobs, and actual network requests.
-- Counts by final outcome.
-- Recorded hyperlink edges and elapsed time.
-- Whether the scan ended normally, hit a limit, or was interrupted.
-
-The JSON report should include configuration, coverage, per-URL results, redirect evidence, and source relationships. The CSV report should use one row per problematic-destination/source pair so maintainers can identify all affected pages. A problem at the seed itself must remain visible even when it has no source page.
-
-The source list must be assembled after crawling, because additional source pages may be discovered after a destination's check is complete.
-
-## 11. Complexity Analysis
-
-Let V be retained URLs, E be retained unique hyperlink edges, and R be pending retries. The following bounds assume average hash behavior and treat key comparison/hashing costs separately.
-
-| Operation | Expected time |
-|---|---|
-| Queue enqueue or dequeue | O(1) |
-| Hash lookup / set membership | O(1) expected; O(V) worst case |
-| Hash insertion | O(1) amortized expected; resizing costs O(V) for that resize |
-| Add a graph edge | O(1) expected amortized |
-| Enumerate sources of one URL | O(in-degree of that URL) |
-| Traverse the retained graph | O(V + E), excluding networking and parsing |
-| Heap insertion or removal | O(log R) |
-| Inspect next retry | O(1) |
-
-Graph and indexing storage is O(V + E), plus retry storage O(R) and bounded response buffers. Storing incoming and outgoing adjacency retains two representations of each edge without changing the asymptotic bound.
-
-Real runtime also includes URL-string hashing, HTML parsing, network waits, redirects, and rendering. An O(V + E) traversal claim is not a claim that an entire web scan has that wall-clock complexity.
-
-## 14. Academic Deliverables
-
-The student will produce:
-
-1. Working source code and custom data-structure implementations.
-2. Correctness tests and reproducible benchmark scripts.
-3. Example CSV/JSON reports from a controlled demonstration.
-4. A written report covering the problem, design, complexity, experiments, results, and limitations.
-5. Program execution and a presentation in class or through a video recording.
-
-
-## 15. References
-
-1. [HTTPX QuickStart](https://www.python-httpx.org/quickstart/)
-2. [HTTPX asynchronous support](https://www.python-httpx.org/async/)
-3. [Beautiful Soup documentation](https://www.crummy.com/software/BeautifulSoup/bs4/doc/)
-4. [Typer documentation](https://typer.tiangolo.com/)
-5. [Rich documentation](https://rich.readthedocs.io/en/stable/introduction.html)
-6. [pytest documentation](https://docs.pytest.org/en/stable/)
-7. [pytest-asyncio documentation](https://pytest-asyncio.readthedocs.io/en/stable/)
-8. [Playwright Python library](https://playwright.dev/python/docs/library)
-9. [Python URL parsing](https://docs.python.org/3/library/urllib.parse.html)
-10. [Python robots.txt parser](https://docs.python.org/3/library/urllib.robotparser.html)
-11. [RFC 9309: Robots Exclusion Protocol](https://www.rfc-editor.org/rfc/rfc9309.html)
+The automated suite blocks real HTTP transports and uses mocked responses.
+Passing it does not establish production readiness for a hosted service:
+private-network destination protection and JavaScript-rendered link discovery
+are not implemented. The checker does not guess whether an HTTP 200 page is
+a soft 404 or validate fragment targets.
