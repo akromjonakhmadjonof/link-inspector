@@ -1,11 +1,28 @@
 import csv
+import re
+from datetime import datetime
 from pathlib import Path
-
-from .checker import link_outcome
+from zoneinfo import ZoneInfo
 
 
 COLUMNS = ("source_url", "link_text", "href", "target_url", "final_url",
            "status", "status_code", "content_type", "error")
+
+
+def report_path(domain, filename):
+    path = Path(filename)
+    directory = Path("output") if path.parent == Path(".") else path.parent
+    directory.mkdir(parents=True, exist_ok=True)
+    domain = re.sub(r"[^a-zA-Z0-9._-]", "_", domain)
+    result_type = re.sub(r"[^a-zA-Z0-9._-]", "_", path.stem) or "link_results"
+    timestamp = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d_%H-%M-%S")
+    prefix = domain + "_" + timestamp
+    output = directory / (prefix + "_" + result_type + ".csv")
+    number = 2
+    while output.exists():
+        output = directory / (prefix + "-" + str(number) + "_" + result_type + ".csv")
+        number += 1
+    return output
 
 
 def build_rows(graph, results):
@@ -17,7 +34,10 @@ def build_rows(graph, results):
         if error in ("unsupported_scheme", "fragment_not_checked"):
             status = "not_checked"
         elif not error:
-            status, error = link_outcome(result)
+            if result is None:
+                status, error = "not_checked", "not_checked"
+            else:
+                status, error = result["status"], result["error"]
         row = {key: link.get(key, "") for key in COLUMNS}
         row.update(status=status, error=error)
         if result is not None:

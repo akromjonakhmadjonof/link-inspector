@@ -1,7 +1,7 @@
 import httpx
 
 from src.checker import check_url
-from src.parser import extract_links
+from src.parser import extract_anchors
 
 
 def test_guide_example():
@@ -11,9 +11,10 @@ def test_guide_example():
         <img src="/logo.png">
     '''
 
-    assert extract_links(html, "https://akhmadjonoff.uz/events/today/") == [
-        "https://akhmadjonoff.uz/events/join"
-    ]
+    links = extract_anchors(html, "https://akhmadjonoff.uz/events/today/")
+    assert len(links) == 2
+    assert links[0]["target_url"] == "https://akhmadjonoff.uz/events/join"
+    assert links[1]["error"] == "unsupported_scheme"
 
 
 def test_ignored_links_and_repeated_anchors():
@@ -29,11 +30,15 @@ def test_ignored_links_and_repeated_anchors():
         <a href="/one#again">First again</a>
     '''
 
-    assert extract_links(html, "https://akhmadjonoff.uz/") == [
-        "https://akhmadjonoff.uz/one",
-        "https://akhmadjonoff.uz/two?page=2&order=asc",
-        "https://akhmadjonoff.uz/one",
-    ]
+    links = extract_anchors(html, "https://akhmadjonoff.uz/")
+    assert len(links) == 7
+    assert links[0]["target_url"] == "https://akhmadjonoff.uz/one"
+    assert links[1]["error"] == "fragment_not_checked"
+    assert links[2]["error"] == "empty_link"
+    assert links[3]["error"] == "missing_href"
+    assert links[4]["error"] == "unsupported_scheme"
+    assert links[5]["target_url"] == "https://akhmadjonoff.uz/two?page=2&order=asc"
+    assert links[6]["target_url"] == links[0]["target_url"]
 
 
 def test_first_valid_base():
@@ -45,17 +50,17 @@ def test_first_valid_base():
         <a href="notes.html">Notes</a>
     '''
 
-    assert extract_links(html, "https://akhmadjonoff.uz/events/today/") == [
-        "https://akhmadjonoff.uz/events/docs/notes.html"
-    ]
+    links = extract_anchors(html, "https://akhmadjonoff.uz/events/today/")
+    assert len(links) == 1
+    assert links[0]["target_url"] == "https://akhmadjonoff.uz/events/docs/notes.html"
 
 
 def test_invalid_base_uses_page_url():
     html = '<base href="mailto:team@akhmadjonoff.uz"><a href="notes.html">Notes</a>'
-    assert extract_links(html, "https://akhmadjonoff.uz/manual/") == [
-        "https://akhmadjonoff.uz/manual/notes.html"
-    ]
-    assert extract_links("", "https://akhmadjonoff.uz/manual/") == []
+    links = extract_anchors(html, "https://akhmadjonoff.uz/manual/")
+    assert len(links) == 1
+    assert links[0]["target_url"] == "https://akhmadjonoff.uz/manual/notes.html"
+    assert extract_anchors("", "https://akhmadjonoff.uz/manual/") == []
 
 
 def test_relative_link_after_redirect():
@@ -74,6 +79,8 @@ def test_relative_link_after_redirect():
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         result, html = check_url("https://akhmadjonoff.uz/old", client)
 
-    assert result["category"] == "ok"
-    assert extract_links(html, result["final_url"]) == ["https://akhmadjonoff.uz/manual/notes.html"]
+    assert result["status"] == "working"
+    links = extract_anchors(html, result["final_url"])
+    assert len(links) == 1
+    assert links[0]["target_url"] == "https://akhmadjonoff.uz/manual/notes.html"
     assert paths == ["/old", "/manual/"]

@@ -1,10 +1,12 @@
 import csv
+from datetime import datetime
 
 import httpx
-import pytest
 
 from src.crawler import crawl
-from src.reporting import COLUMNS, write_report
+from src.reporting import COLUMNS, report_path, write_report
+from src.structures.directed_graph import DirectedGraph
+from src.structures.hash_map import HashMap
 
 
 SITE = "https://akhmadjonoff.uz"
@@ -97,46 +99,64 @@ def test_no_anchors_writes_header_only(tmp_path):
         assert list(csv.DictReader(file)) == []
 
 
-@pytest.mark.parametrize("response,error,status_code", [
-    (httpx.Response(500, text="error"), "http_error", "500"),
-    (httpx.Response(200, content=b"unknown"), "non_html_response", "200"),
-    (httpx.Response(200, headers={"Content-Type": "text/html"}), "empty_response", "200"),
-    (httpx.ReadTimeout("slow"), "timeout", ""),
-    (httpx.ConnectError("unavailable"), "connection_error", ""),
-])
-def test_response_failure_details(tmp_path, response, error, status_code, monkeypatch):
+def test_response_failure_details(tmp_path, monkeypatch):
+    cases = [
+        (httpx.Response(500, text="error"), "http_error", "500"),
+        (httpx.Response(200, content=b"unknown"), "non_html_response", "200"),
+        (httpx.Response(200, headers={"Content-Type": "text/html"}), "empty_response", "200"),
+        (httpx.ReadTimeout("slow"), "timeout", ""),
+        (httpx.ConnectError("unavailable"), "connection_error", ""),
+    ]
     monkeypatch.setattr("src.crawler.get_retry_delay", lambda result: None)
-    def handler(request):
-        if request.url.path == "/robots.txt":
-            return httpx.Response(404)
-        if request.url.path == "/":
-            return httpx.Response(200, headers={"Content-Type": "text/html"}, text='<a href="/target">Target</a>')
-        if isinstance(response, Exception):
-            raise response
-        return response
-    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        graph, results = crawl(SITE, client)
-    output = tmp_path / "links.csv"
-    write_report(graph, results, output)
-    with output.open(newline="") as file:
-        row, = list(csv.DictReader(file))
-    assert row["status"] == "not_working"
-    assert row["error"] == error
-    assert row["status_code"] == status_code
+    for response, error, status_code in cases:
+        def handler(request):
+            if request.url.path == "/robots.txt":
+                return httpx.Response(404)
+            if request.url.path == "/":
+                return httpx.Response(200, headers={"Content-Type": "text/html"}, text='<a href="/target">Target</a>')
+            if isinstance(response, Exception):
+                raise response
+            return response
+        with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+            graph, results = crawl(SITE, client)
+        output = tmp_path / "links.csv"
+        write_report(graph, results, output)
+        with output.open(newline="") as file:
+            row, = list(csv.DictReader(file))
+        assert row["status"] == "not_working"
+        assert row["error"] == error
+        assert row["status_code"] == status_code
 
 
-@pytest.mark.parametrize("filename,expected", [
-    (None, "output/links.csv"),
-    ("books_links.csv", "output/books_links.csv"),
-    ("reports/nested/links.csv", "reports/nested/links.csv"),
-])
-def test_report_output_locations(tmp_path, monkeypatch, filename, expected):
-    from src.structures.directed_graph import DirectedGraph
-    from src.structures.hash_map import HashMap
+def test_report_output_locations(tmp_path, monkeypatch):
+    cases = [
+        (None, "output/links.csv"),
+        ("books_links.csv", "output/books_links.csv"),
+        ("reports/nested/links.csv", "reports/nested/links.csv"),
+    ]
     monkeypatch.chdir(tmp_path)
-    if filename is None:
-        write_report(DirectedGraph(), HashMap())
-    else:
-        write_report(DirectedGraph(), HashMap(), filename)
-    assert (tmp_path / expected).is_file()
-    assert not (tmp_path / "links.csv").exists()
+    for filename, expected in cases:
+        if filename is None:
+            write_report(DirectedGraph(), HashMap())
+        else:
+            write_report(DirectedGraph(), HashMap(), filename)
+        assert (tmp_path / expected).is_file()
+        assert not (tmp_path / "links.csv").exists()
+
+
+def test_timestamped_report_names_and_collisions(tmp_path, monkeypatch):
+    class FixedTime:
+        @classmethod
+        def now(cls, timezone):
+            return datetime(2026, 11, 27, 12, 45, 30, tzinfo=timezone)
+    monkeypatch.setattr("src.reporting.datetime", FixedTime)
+    monkeypatch.chdir(tmp_path)
+    first = report_path("crawler-test.com", "link_results.csv")
+    assert str(first) == "output/crawler-test.com_2026-11-27_12-45-30_link_results.csv"
+    first.write_text("keep previous report")
+    second = report_path("crawler-test.com", "link_results.csv")
+    assert str(second) == "output/crawler-test.com_2026-11-27_12-45-30-2_link_results.csv"
+    assert first.read_text() == "keep previous report"
+    custom = report_path("akhmadjonoff.uz", tmp_path / "nested" / "audit.csv")
+    assert custom.parent == tmp_path / "nested"
+    assert custom.name == "akhmadjonoff.uz_2026-11-27_12-45-30_audit.csv"

@@ -1,9 +1,9 @@
 import csv
-from pathlib import Path
 from random import Random
 from statistics import median
 from time import perf_counter
 
+from src.reporting import report_path
 from src.structures.binary_search_tree import BinarySearchTree
 from src.structures.hash_set import HashSet
 
@@ -62,8 +62,7 @@ def main():
                 build_ms, lookup_ms = measure(name, insertion_order, queries, expected)
                 rows.append([name, size, order, build_ms, lookup_ms])
 
-    output = Path("output/lookup-results.csv")
-    output.parent.mkdir(parents=True, exist_ok=True)
+    output = report_path("benchmark", "lookup_results.csv")
     with output.open("w", newline="", encoding="utf-8") as file:
         writer = csv.writer(file)
         writer.writerow(["structure", "size", "insertion_order", "build_ms", "lookup_ms"])
@@ -71,5 +70,4 @@ def main():
     print("Saved", len(rows), "measured rows to", output)
 
 
-if __name__ == "__main__":
-    main()
+main()

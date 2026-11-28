@@ -5,10 +5,6 @@ from bs4 import BeautifulSoup
 from .urls import resolve_url
 
 
-def extract_links(html, page_url):
-    return [link["target_url"] for link in extract_anchors(html, page_url) if not link["error"]]
-
-
 def extract_anchors(html, page_url):
     soup = BeautifulSoup(html, "html.parser")
     base_url = page_url

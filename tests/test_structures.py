@@ -1,4 +1,3 @@
-import heapq
 import random
 from collections import deque
 
@@ -7,7 +6,6 @@ import pytest
 from src.structures.hash_map import HashMap
 from src.structures.hash_set import HashSet
 from src.structures.queue import Queue
-from src.structures.min_heap import MinHeap
 from src.structures.binary_search_tree import BinarySearchTree
 from src.structures.directed_graph import DirectedGraph
 
@@ -36,29 +34,33 @@ def test_hash_map_and_set_against_python():
     assert set(members.values()) == set(expected)
 
 
-def test_queue_and_heap_against_python():
+def test_queue_against_python():
     rng = random.Random(462)
-    queue, heap = Queue(), MinHeap()
-    expected_queue, expected_heap = deque(), []
+    queue = Queue()
+    expected = deque()
     for step in range(5000):
-        if not expected_heap or rng.randrange(3):
+        if not expected or rng.randrange(3):
             value = rng.randrange(1000)
             queue.enqueue(value)
-            expected_queue.append(value)
-            heap.push(value)
-            heapq.heappush(expected_heap, value)
+            expected.append(value)
         else:
-            assert queue.dequeue() == expected_queue.popleft()
-            assert heap.pop() == heapq.heappop(expected_heap)
-        assert queue.size() == len(expected_queue)
-        assert heap.size() == len(expected_heap)
-    while expected_heap:
-        assert heap.pop() == heapq.heappop(expected_heap)
-        assert queue.dequeue() == expected_queue.popleft()
-    for structure, method in [(queue, queue.dequeue), (heap, heap.pop)]:
-        assert structure.is_empty()
-        with pytest.raises(IndexError):
-            method()
+            assert queue.dequeue() == expected.popleft()
+        assert queue.size() == len(expected)
+    while expected:
+        assert queue.dequeue() == expected.popleft()
+    assert queue.is_empty()
+    with pytest.raises(IndexError):
+        queue.dequeue()
+
+
+def test_hash_map_keeps_fixed_buckets():
+    mapping = HashMap(2)
+    for value in range(100):
+        mapping.put(value, value * 2)
+    assert len(mapping.buckets) == 2
+    assert mapping.size() == 100
+    for value in range(100):
+        assert mapping.get(value) == value * 2
 
 
 def test_tree_insert_remove_and_order():

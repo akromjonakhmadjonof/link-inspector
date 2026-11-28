@@ -28,11 +28,11 @@ def test_redirect_to_html():
         assert result["requested_url"] == "https://akhmadjonoff.uz/start/old"
         assert result["final_url"] == "https://akhmadjonoff.uz/manual/"
         assert result["status_code"] == 200
-        assert result["category"] == "ok"
+        assert result["status"] == "working"
         assert html == page
 
 
-def test_pdf_is_ok_without_html():
+def test_pdf_is_non_html():
     def handler(request):
         return httpx.Response(200, headers={"Content-Type": "application/pdf"}, content=b"%PDF-1.4")
 
@@ -40,17 +40,18 @@ def test_pdf_is_ok_without_html():
         result, html = check_url("https://akhmadjonoff.uz/manual.pdf", client)
 
     assert result["status_code"] == 200
-    assert result["category"] == "ok"
+    assert result["status"] == "not_working"
+    assert result["error"] == "non_html_response"
     assert html is None
 
 
-def test_status_categories():
+def test_http_status_errors():
     cases = [
-        (404, "broken"), (410, "broken"), (401, "restricted"), (403, "restricted"),
-        (429, "rate-limited"), (503, "server-error"), (418, "unverified"),
-        (304, "unverified"),
+        (404, "not_working"), (410, "not_working"), (401, "not_working"), (403, "not_working"),
+        (429, "not_working"), (503, "not_working"), (418, "not_working"),
+        (304, "not_working"),
     ]
-    for status_code, category in cases:
+    for status_code, expected_status in cases:
         def handler(request):
             return httpx.Response(status_code, headers={"Content-Type": "text/html"}, text="<p>Result</p>")
 
@@ -58,8 +59,8 @@ def test_status_categories():
             result, html = check_url("https://akhmadjonoff.uz/", client)
 
         assert result["status_code"] == status_code
-        assert result["category"] == category
-        assert result["reason"]
+        assert result["status"] == expected_status
+        assert result["error"]
         assert html is None
 
 
@@ -80,8 +81,8 @@ def test_request_failure_after_redirect():
         assert result["requested_url"] == "https://akhmadjonoff.uz/start"
         assert result["final_url"] == "https://akhmadjonoff.uz/unavailable"
         assert result["status_code"] is None
-        assert result["category"] == "unverified"
-        assert result["reason"] == reason
+        assert result["status"] == "not_working"
+        assert result["error"] == reason
         assert result["retryable"] is True
         assert result["retry_after"] is None
         assert html is None
@@ -98,8 +99,8 @@ def test_invalid_redirect():
             result, html = check_url("https://akhmadjonoff.uz/start", client)
 
         assert result["status_code"] == 302
-        assert result["category"] == "unverified"
-        assert result["reason"] == "invalid_redirect"
+        assert result["status"] == "not_working"
+        assert result["error"] == "invalid_redirect"
         assert html is None
 
 
@@ -111,7 +112,7 @@ def test_unsupported_redirect_does_not_request_target():
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         result, html = check_url("https://akhmadjonoff.uz/start", client)
 
-    assert result["category"] == "unverified"
+    assert result["status"] == "not_working"
     assert html is None
 
 
@@ -128,14 +129,14 @@ def test_redirect_loop():
 
     assert paths == ["/start", "/other"]
     assert result["final_url"] == "https://akhmadjonoff.uz/other"
-    assert result["category"] == "unverified"
-    assert result["reason"] == "redirect_loop"
+    assert result["status"] == "not_working"
+    assert result["error"] == "redirect_loop"
     assert html is None
 
 
 def test_redirect_limit():
-    cases = [(200, "ok"), (302, "unverified")]
-    for last_status, category in cases:
+    cases = [(200, "not_working"), (302, "not_working")]
+    for last_status, expected_status in cases:
         paths = []
 
         def handler(request):
@@ -151,5 +152,6 @@ def test_redirect_limit():
         assert paths == ["/0", "/1", "/2", "/3", "/4", "/5"]
         assert result["final_url"] == "https://akhmadjonoff.uz/5"
         assert result["status_code"] == last_status
-        assert result["category"] == category
+        assert result["status"] == expected_status
+        assert result["error"] == ("empty_response" if last_status == 200 else "redirect_limit")
         assert html is None

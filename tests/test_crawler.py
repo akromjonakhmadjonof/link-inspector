@@ -1,22 +1,25 @@
 import httpx
 import csv
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from src.crawler import crawl, get_retry_delay
 from src.reporting import write_report
 
 def serve_page(request):
-    root = Path(__file__).parent / "fixtures" / "site"
+    pages = {
+        "/robots.txt": "User-agent: *\nAllow: /",
+        "/index.html": '<a href="/guide.html">Guide</a><a href="/faq.html">FAQ</a>',
+        "/guide.html": '<a href="/missing">Missing</a><a href="/missing#again">Again</a><a href="/index.html">Home</a>',
+        "/faq.html": '<a href="/missing">Missing</a>',
+        "/manual/": '<a href="notes.html">Notes</a>',
+        "/manual/notes.html": "<p>Manual notes.</p>",
+    }
     path = request.url.path
     if path == "/manual":
         return httpx.Response(301, headers={"Location": "/manual/"})
-    file = root / (path.lstrip("/") + ("index.html" if path.endswith("/") else ""))
-    if not file.is_file():
+    if path not in pages:
         return httpx.Response(404)
     content_type = "text/plain" if path == "/robots.txt" else "text/html"
-    return httpx.Response(200, headers={"Content-Type": content_type}, content=file.read_bytes())
-
+    return httpx.Response(200, headers={"Content-Type": content_type}, text=pages[path])
 
 
 SITE = "https://akhmadjonoff.uz"
@@ -55,8 +58,8 @@ def test_breadth_first_order():
     graph, results, requests = run_crawl(pages)
 
     assert requests == [
-        SITE + "/robots.txt", SITE + "/", SITE + "/about",
-        SITE + "/help", SITE + "/team",
+        SITE + "/robots.txt", SITE + "/", SITE + "/robots.txt", SITE + "/about",
+        SITE + "/robots.txt", SITE + "/help", SITE + "/robots.txt", SITE + "/team",
     ]
 
 
@@ -70,7 +73,8 @@ def test_relative_links_after_redirect():
     graph, results, requests = run_crawl(pages, SITE + "/old")
 
     assert requests == [
-        SITE + "/robots.txt", SITE + "/old", SITE + "/docs/", SITE + "/docs/notes",
+        SITE + "/robots.txt", SITE + "/old", SITE + "/robots.txt", SITE + "/docs/",
+        SITE + "/robots.txt", SITE + "/docs/notes",
     ]
     assert graph.edges() == [(SITE + "/docs/", SITE + "/docs/notes")]
     assert SITE + "/old" in graph.vertices()
@@ -84,7 +88,7 @@ def test_duplicate_links_and_cycles():
 
     for scan in range(2):
         graph, results, requests = run_crawl(pages, "https://AKHMADJONOFF.UZ:443/a#top")
-        assert requests == [SITE + "/robots.txt", SITE + "/a", SITE + "/b"]
+        assert requests == [SITE + "/robots.txt", SITE + "/a", SITE + "/robots.txt", SITE + "/b"]
 
 
 def test_different_queries():
@@ -97,7 +101,8 @@ def test_different_queries():
     graph, results, requests = run_crawl(pages)
 
     assert requests == [
-        SITE + "/robots.txt", SITE + "/", SITE + "/search?q=one", SITE + "/search?q=two",
+        SITE + "/robots.txt", SITE + "/", SITE + "/robots.txt", SITE + "/search?q=one",
+        SITE + "/robots.txt", SITE + "/search?q=two",
     ]
 
 
@@ -116,8 +121,8 @@ def test_two_sources_for_one_missing_page():
     ]
     assert graph.edge_count == 4
     assert requests == [
-        SITE + "/robots.txt", SITE + "/", SITE + "/guide.html",
-        SITE + "/faq.html", SITE + "/missing",
+        SITE + "/robots.txt", SITE + "/", SITE + "/robots.txt", SITE + "/guide.html",
+        SITE + "/robots.txt", SITE + "/faq.html", SITE + "/robots.txt", SITE + "/missing",
     ]
 
 
@@ -135,18 +140,19 @@ def test_saved_results():
     assert old["requested_url"] == SITE + "/old"
     assert old["final_url"] == SITE + "/manual/"
     assert old["status_code"] == 200
-    assert old["category"] == "ok"
-    assert old["reason"] == ""
+    assert old["status"] == "working"
+    assert old["error"] == ""
     assert old["retryable"] is False
     assert old["retry_after"] is None
     assert not results.contains(SITE + "/manual/")
     assert missing["status_code"] == 404
-    assert missing["category"] == "broken"
+    assert missing["status"] == "not_working"
     assert graph.has_edge(SITE + "/manual/", SITE + "/missing")
     assert results.size() == 2
     assert len(results.items()) == 2
     assert requests == [
-        SITE + "/robots.txt", SITE + "/old", SITE + "/manual/", SITE + "/missing",
+        SITE + "/robots.txt", SITE + "/old", SITE + "/robots.txt", SITE + "/manual/",
+        SITE + "/robots.txt", SITE + "/missing",
     ]
 
 
@@ -178,8 +184,8 @@ def test_saved_timeout():
 
     result = results.get(SITE + "/slow")
     assert result["status_code"] is None
-    assert result["category"] == "unverified"
-    assert result["reason"] == "timeout"
+    assert result["status"] == "not_working"
+    assert result["error"] == "timeout"
     assert results.size() == 1
     assert graph.edges() == []
 
@@ -196,7 +202,7 @@ def test_start_redirect_sets_the_site_origin():
 
     assert requests == [
         "http://akhmadjonoff.uz/robots.txt", start,
-        SITE + "/robots.txt", SITE + "/", SITE + "/about",
+        SITE + "/robots.txt", SITE + "/", SITE + "/robots.txt", SITE + "/about",
     ]
     assert results.get(start)["final_url"] == SITE + "/"
     assert graph.has_edge(SITE + "/", SITE + "/about")
@@ -214,7 +220,7 @@ def test_checks_the_other_origin_once():
     assert requests == [
         SITE + "/robots.txt", SITE + "/", WWW_SITE + "/robots.txt", WWW_SITE + "/page",
     ]
-    assert results.get(WWW_SITE + "/page")["category"] == "ok"
+    assert results.get(WWW_SITE + "/page")["status"] == "working"
     assert graph.edges() == [(SITE + "/", WWW_SITE + "/page")]
 
 
@@ -234,7 +240,7 @@ def test_redirects_between_origins_do_not_expand_links():
 
         assert results.get(requested_url)["final_url"] == final_url
         assert graph.edges() == [(SITE + "/", requested_url)]
-        assert len(requests) == 5
+        assert len(requests) == 6
 
 
 def test_pdf_has_no_outgoing_links():
@@ -247,8 +253,9 @@ def test_pdf_has_no_outgoing_links():
 
     graph, results, requests = run_crawl(pages)
 
-    assert requests == [SITE + "/robots.txt", SITE + "/", SITE + "/resume.pdf"]
-    assert results.get(SITE + "/resume.pdf")["category"] == "ok"
+    assert requests == [SITE + "/robots.txt", SITE + "/", SITE + "/robots.txt", SITE + "/resume.pdf"]
+    assert results.get(SITE + "/resume.pdf")["status"] == "not_working"
+    assert results.get(SITE + "/resume.pdf")["error"] == "non_html_response"
     assert graph.edges() == [(SITE + "/", SITE + "/resume.pdf")]
 
 
@@ -263,33 +270,34 @@ def test_robots_blocks_pages_and_redirects():
 
     graph, results, requests = run_crawl(pages)
 
-    assert requests == [SITE + "/robots.txt", SITE + "/", SITE + "/redirect"]
+    assert requests == [SITE + "/robots.txt", SITE + "/", SITE + "/robots.txt",
+                        SITE + "/robots.txt", SITE + "/redirect", SITE + "/robots.txt"]
     for path in ("/private", "/redirect"):
         result = results.get(SITE + path)
-        assert result["category"] == "skipped"
+        assert result["status"] == "not_checked"
         assert result["status_code"] is None
-        assert result["reason"] == "robots_disallowed"
+        assert result["error"] == "robots_disallowed"
         assert graph.has_edge(SITE + "/", SITE + path)
     assert results.size() == 3
 
 
 def test_missing_or_unavailable_robots_rules():
-    cases = [(404, "ok"), (410, "ok"), (403, "skipped"), (503, "skipped")]
-    for status, category in cases:
+    cases = [(404, "working"), (410, "working"), (403, "not_checked"), (503, "not_checked")]
+    for status, expected_status in cases:
         pages = {
             SITE + "/robots.txt": httpx.Response(status),
-            SITE + "/": "",
+            SITE + "/": "<p>OK</p>",
         }
 
         graph, results, requests = run_crawl(pages)
 
         result = results.get(SITE + "/")
-        assert result["category"] == category
+        assert result["status"] == expected_status
         assert requests.count(SITE + "/robots.txt") == 1
-        if category == "skipped":
+        if expected_status == "not_checked":
             assert requests == [SITE + "/robots.txt"]
             assert result["status_code"] is None
-            assert result["reason"]
+            assert result["error"]
         else:
             assert requests == [SITE + "/robots.txt", SITE + "/"]
 
@@ -305,7 +313,7 @@ def test_robots_timeout():
         graph, results = crawl(SITE + "/", client)
 
     assert requests == ["/robots.txt"]
-    assert results.get(SITE + "/")["category"] == "skipped"
+    assert results.get(SITE + "/")["status"] == "not_checked"
     assert results.get(SITE + "/")["status_code"] is None
 
 
@@ -318,12 +326,12 @@ def test_html_robots_response_has_no_rules():
 
     graph, results, requests = run_crawl(pages)
 
-    assert results.get(SITE + "/")["category"] == "ok"
-    assert results.get(SITE + "/missing")["category"] == "broken"
-    assert requests == [SITE + "/robots.txt", SITE + "/", SITE + "/missing"]
+    assert results.get(SITE + "/")["status"] == "working"
+    assert results.get(SITE + "/missing")["status"] == "not_working"
+    assert requests == [SITE + "/robots.txt", SITE + "/", SITE + "/robots.txt", SITE + "/missing"]
 
 
-def test_retry_keeps_healthy_work_moving():
+def test_retry_finishes_before_the_next_url():
     requests = []
 
     def handler(request):
@@ -345,8 +353,8 @@ def test_retry_keeps_healthy_work_moving():
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         graph, results = crawl(SITE + "/", client)
 
-    assert requests == ["/", "/temporary", "/healthy", "/temporary", "/notes"]
-    assert results.get(SITE + "/temporary")["category"] == "ok"
+    assert requests == ["/", "/temporary", "/temporary", "/healthy", "/notes"]
+    assert results.get(SITE + "/temporary")["status"] == "working"
     assert results.size() == 4
 
 
@@ -373,7 +381,7 @@ def test_retry_after_limits():
     assert get_retry_delay({"retryable": False, "retry_after": None}) is None
 
 
-def test_local_demo_and_csv():
+def test_local_demo_and_csv(tmp_path):
     requests = []
 
     def handler(request):
@@ -382,11 +390,10 @@ def test_local_demo_and_csv():
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         graph, results = crawl(SITE + "/index.html", client)
-    with TemporaryDirectory() as directory:
-        output = Path(directory) / "broken_links.csv"
-        counts = write_report(graph, results, output)
-        with output.open(newline="", encoding="utf-8") as file:
-            rows = list(csv.DictReader(file))
+    output = tmp_path / "links.csv"
+    counts = write_report(graph, results, output)
+    with output.open(newline="", encoding="utf-8") as file:
+        rows = list(csv.DictReader(file))
 
     assert results.size() == 4
     assert counts["working"] == 3
@@ -407,4 +414,4 @@ def test_local_manual_redirect():
 
     assert results.size() == 2
     assert results.get(SITE + "/manual")["final_url"] == SITE + "/manual/"
-    assert results.get(SITE + "/manual/notes.html")["category"] == "ok"
+    assert results.get(SITE + "/manual/notes.html")["status"] == "working"

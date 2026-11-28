@@ -6,7 +6,7 @@ CMPSC 462 Data Structures Honors Option
 
 Link Inspector checks website links and writes a CSV showing which pages need
 attention. It uses student-written data structures to avoid duplicate jobs,
-record link sources, store results and schedule one retry for temporary failures.
+record link sources, store results and retry temporary failures once.
 
 ## Problem
 
@@ -26,11 +26,11 @@ and their HTML links are not expanded.
 
 Each parsed link is recorded before checking whether its destination already
 has a job. Results retain the originally scheduled URL even after a redirect.
-The checker distinguishes ok, broken, restricted, rate-limited, server-error,
-unverified and skipped outcomes.
+The checker and CSV both use `working`, `not_working`, and `not_checked`,
+with short error codes and the actual HTTP status.
 
 Timeouts, connection failures, HTTP 429 and HTTP 503 can receive one retry.
-Other queued URLs proceed while a retry waits. Short numeric Retry-After
+The crawler waits and retries that URL before moving to the next URL. Short numeric Retry-After
 values up to five seconds are respected. Longer waits and invalid values need
 manual follow-up. Requests have a fixed 0.1-second pause and five-second timeout,
 and a check follows at most five redirects. Robots redirects are also bounded
@@ -68,32 +68,35 @@ other interrupted or invalid responses use `request_error`.
 - Queue chooses the next ordinary job in first-in, first-out order.
 - Hash set marks normalized URLs before they enter the queue.
 - Hash map stores final results under the originally requested URL.
-- Directed graph stores distinct incoming and outgoing links.
-- Min-heap selects the retry with the earliest due time.
+- Directed graph stores outgoing links and finds incoming links when requested.
 - Binary search tree is compared with the hash set in the lookup benchmark.
 
-Average hash lookup is O(1), queue operations are O(1), and heap changes are
-O(log R) for R pending retries. Graph storage is O(V + E) for V URLs and E
-links, plus O(K) anchor records. Producing K CSV rows is O(K). Network waiting and
-HTML parsing add their own costs.
+Hash maps use a fixed number of buckets and handle collisions with lists.
+They do not resize, so lookups become slower as the dataset grows. Queue
+operations are O(1). Finding incoming links scans the graph instead of keeping
+a second index. Each anchor occurrence is retained for CSV output.
+
+The scan follows one sequence: dequeue a URL, check it, wait and retry once if
+needed, store the result, and extract anchors from successful internal HTML.
+Visited-URL tracking prevents loops. Robots rules are downloaded each time.
 
 ## Evaluation
 
 The test suite covers URL rules, redirects, HTML links, queue order, duplicate
 jobs, cycles, source attribution, robots rules, retries and CSV output. Tests
-use simple functions, assertions and loops. Every test URL uses
+use simple functions, assertions and case lists with ordinary `for` loops.
+Mock responses keep the tests offline; fake clocks make deadline tests repeatable. Every test URL uses
 `akhmadjonoff.uz` or `www.akhmadjonoff.uz`.
 
-The fixture tests read local HTML files through HTTPX MockTransport using
-your domain URLs. It makes no network requests. This replaces the guide's
-localhost server to follow the requested test-domain restriction.
+The crawler tests serve small HTML strings through HTTPX MockTransport using
+your domain URLs. They make no network requests and need no local server.
 
 The benchmark uses sizes 100, 250 and 500, sorted and shuffled insertion,
 seed 462 and three repetitions. It checks correctness before timing and
 records median build and lookup times in milliseconds. Queries are half
 present and half absent. Both structures receive identical inputs.
 
-Live output is saved to `output/links.csv`; benchmark output is separate.
+Live reports use `output/domain_YYYY-MM-DD_HH-MM-SS_link_results.csv`.
 The written report and presentation notes are kept in the sibling `steps`
 folder as `REPORT.md` and `DEMO.md`, outside this repository.
 
@@ -101,9 +104,11 @@ folder as `REPORT.md` and `DEMO.md`, outside this repository.
 
 Only links in HTML anchors are discovered. JavaScript rendering, images,
 forms, authentication and fragment-target validation are outside this version.
-A timeout is unverified and does not establish that a page is missing.
+A timeout is `not_working` with error `timeout`; it does not prove that a page is missing.
 
-Robots rules and redirects can limit coverage. Successful robots responses
+Robots rules are downloaded again before every page request, redirect hop,
+and retry; they are not cached. Robots rules and redirects can limit coverage. Protego parses the rules,
+including wildcards, repeated user-agent groups, and Allow/Disallow precedence. Successful robots responses
 are parsed for valid rules regardless of content type; unrecognized lines are
 ignored. A fallback page with no rules does not block crawling. Network
 failures and server errors fetching robots rules still skip that origin.
@@ -139,7 +144,7 @@ python -m pytest -q
 python -m benchmarks.lookup
 ```
 
-The benchmark writes `output/lookup-results.csv` with 12 measured rows.
+The benchmark writes `output/benchmark_YYYY-MM-DD_HH-MM-SS_lookup_results.csv` with 12 measured rows.
 
 For a live scan, run the command with the website you want to check.
 The application's normal scan also checks discovered external destinations.
@@ -151,11 +156,16 @@ destinations are still checked. The client ignores environment proxy settings.
 python -m src.main https://akhmadjonoff.uz/ --allowed-host akhmadjonoff.uz --allowed-host www.akhmadjonoff.uz --max-urls 50 --max-seconds 60
 ```
 
-The command creates `output/` in the current working directory and writes
-`output/links.csv`. Use `--output books_links.csv` to save
-`output/books_links.csv`. An explicit directory or absolute path is honored,
-and missing parent directories are created. Generated reports are ignored by Git. Exit codes are 0 for a clean
-scan, 1 for links that fail the HTML requirement, and 2 for incomplete scans, invalid arguments, or
+The command creates `output/` in the current working directory and names
+reports using the starting hostname, date/time in `America/New_York`, and result label:
+`output/crawler-test.com_2026-11-27_12-45-30_link_results.csv`.
+Use `--output audit.csv` to change the final label to `audit`.
+An explicit directory or absolute path is honored, with the same naming rule.
+A numeric suffix is added to the time when a filename already exists, so
+repeated runs do not overwrite previous reports. Generated reports are ignored
+by Git. Exit codes are 0 for a clean
+scan, 1 for checked links that are not working (including HTTP/network errors),
+and 2 when links were not checked, arguments are invalid, or there are
 report-writing failures. Use `python -m src.main --help` for all options.
 
 The automated suite blocks real HTTP transports and uses mocked responses.

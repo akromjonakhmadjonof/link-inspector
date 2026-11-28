@@ -1,13 +1,14 @@
 from math import isfinite
 from time import monotonic, sleep
+from urllib.parse import urlsplit
 
 from .checker import check_url, skipped_result
 from .parser import extract_anchors
 from .robots import Robots
+from .reporting import report_path, write_report
 from .structures.directed_graph import DirectedGraph
 from .structures.hash_map import HashMap
 from .structures.hash_set import HashSet
-from .structures.min_heap import MinHeap
 from .structures.queue import Queue
 from .urls import host_allowed, same_origin, validate_start_url
 
@@ -29,14 +30,14 @@ def get_retry_delay(result):
 def crawl(start_url, client, allowed_hosts=None, max_urls=1000, max_seconds=300):
     if not isinstance(max_urls, int) or isinstance(max_urls, bool) or max_urls < 1:
         raise ValueError("max_urls must be a positive integer")
-    if isinstance(max_seconds, bool) or not isinstance(max_seconds, (int, float)) or not isfinite(max_seconds) or max_seconds <= 0:
+    if (isinstance(max_seconds, bool) or not isinstance(max_seconds, (int, float))
+            or not isfinite(max_seconds) or max_seconds <= 0):
         raise ValueError("max_seconds must be a positive finite number")
     deadline = monotonic() + max_seconds
     start_url = validate_start_url(start_url)
     site_url = start_url
     robots = Robots(client, allowed_hosts, deadline)
     queue = Queue()
-    retries = MinHeap()
     scheduled = HashSet()
     results = HashMap()
     graph = DirectedGraph()
@@ -61,44 +62,26 @@ def crawl(start_url, client, allowed_hosts=None, max_urls=1000, max_seconds=300)
 
     schedule(start_url)
 
-    while not queue.is_empty() or not retries.is_empty():
-        if monotonic() >= deadline:
-            while not queue.is_empty():
-                url = queue.dequeue()
-                results.put(url, skipped_result(url, "time_limit"))
-            while not retries.is_empty():
-                due_time, url = retries.pop()
-                results.put(url, skipped_result(url, "time_limit"))
-            break
-        retrying = False
-        if not retries.is_empty() and retries.peek()[0] <= monotonic():
-            due_time, url = retries.pop()
-            retrying = True
-        elif not queue.is_empty():
-            url = queue.dequeue()
-        else:
-            sleep(max(0, min(retries.peek()[0], deadline) - monotonic()))
-            continue
-
+    while not queue.is_empty():
+        url = queue.dequeue()
         result, html = check_url(url, client, robots, allowed_hosts, deadline)
+        delay = get_retry_delay(result)
+        if delay is not None:
+            remaining = max(0, deadline - monotonic())
+            sleep(min(delay, remaining))
+            result, html = check_url(url, client, robots, allowed_hosts, deadline)
         results.put(url, result)
-        if not retrying:
-            delay = get_retry_delay(result)
-            if delay is not None:
-                retries.push((monotonic() + delay, url))
         final_url = result["final_url"]
         graph.add_vertex(final_url)
-        if url == start_url and result["category"] == "ok":
+        if url == start_url and result["status"] == "working":
             site_url = final_url
-        if html is None:
+        if html is None or expanded.contains(final_url):
             continue
         if url != start_url and (
             not same_origin(url, site_url) or not same_origin(final_url, site_url)
         ):
             continue
 
-        if expanded.contains(final_url):
-            continue
         expanded.add(final_url)
         for link in extract_anchors(html, final_url):
             graph.links.append(link)
@@ -107,3 +90,22 @@ def crawl(start_url, client, allowed_hosts=None, max_urls=1000, max_seconds=300)
                 schedule(link["target_url"])
 
     return graph, results
+
+
+def run_scan(start_url, client, allowed_hosts=None, max_urls=1000, output="link_results.csv", max_seconds=300):
+    graph, results = crawl(start_url, client, allowed_hosts, max_urls, max_seconds)
+    start_url = validate_start_url(start_url)
+    path = report_path(urlsplit(start_url).hostname, output)
+    counts = write_report(graph, results, path)
+    start_result = results.get(start_url)
+    start_status = start_result["status"]
+    start_error = start_result["error"]
+    if start_status != "working":
+        print("Start page:", start_error)
+    elif not graph.links:
+        print("No anchor links found on the start page.")
+    if counts["not_checked"] or start_status == "not_checked":
+        return 2
+    if counts["not_working"] or start_status == "not_working":
+        return 1
+    return 0

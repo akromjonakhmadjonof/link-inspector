@@ -5,25 +5,21 @@ from .hash_set import HashSet
 class DirectedGraph:
     def __init__(self):
         self.outgoing = HashMap()
-        self.incoming = HashMap()
         self.edge_count = 0
         self.links = []
 
     def add_vertex(self, vertex):
         if not self.outgoing.contains(vertex):
             self.outgoing.put(vertex, HashSet())
-            self.incoming.put(vertex, HashSet())
 
     def add_edge(self, source, destination):
         self.add_vertex(source)
         self.add_vertex(destination)
 
         destinations = self.outgoing.get(source)
-        sources = self.incoming.get(destination)
 
         if not destinations.contains(destination):
             destinations.add(destination)
-            sources.add(source)
             self.edge_count += 1
 
     def has_edge(self, source, destination):
@@ -37,9 +33,13 @@ class DirectedGraph:
         return self.outgoing.get(vertex).values()
 
     def sources(self, vertex):
-        if not self.incoming.contains(vertex):
+        if not self.outgoing.contains(vertex):
             raise KeyError(vertex)
-        return self.incoming.get(vertex).values()
+        sources = []
+        for source in self.vertices():
+            if self.has_edge(source, vertex):
+                sources.append(source)
+        return sources
 
     def vertices(self):
         return self.outgoing.keys()

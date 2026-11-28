@@ -30,23 +30,37 @@ def get_response(client, url, deadline=None):
     remaining = time_left(deadline)
     timeout = client.timeout.as_dict()
     if remaining is not None:
-        timeout = {key: min(value, remaining) if value is not None else remaining
-                   for key, value in timeout.items()}
+        for name, seconds in timeout.items():
+            if seconds is None or seconds > remaining:
+                timeout[name] = remaining
     with client.stream("GET", url, follow_redirects=False, timeout=httpx.Timeout(**timeout)) as response:
-        chunks = []
-        size = 0
+        body = bytearray()
         for chunk in response.iter_bytes():
             time_left(deadline)
-            size += len(chunk)
-            if size > MAX_RESPONSE_BYTES:
+            if len(body) + len(chunk) > MAX_RESPONSE_BYTES:
                 raise FetchError("response_too_large", response)
-            chunks.append(chunk)
+            body.extend(chunk)
         time_left(deadline)
         headers = response.headers.copy()
         headers.pop("content-encoding", None)
         headers.pop("content-length", None)
         return httpx.Response(response.status_code, headers=headers,
-                              content=b"".join(chunks), request=response.request)
+                              content=bytes(body), request=response.request)
+
+
+def request_error(error, deadline):
+    if isinstance(error, httpx.TimeoutException):
+        if deadline is not None and monotonic() >= deadline:
+            return "time_limit"
+        return "timeout"
+    cause = error
+    while cause is not None:
+        if isinstance(cause, ssl.SSLError):
+            return "tls_error"
+        cause = cause.__cause__
+    if isinstance(error, httpx.ConnectError):
+        return "connection_error"
+    return "request_error"
 
 
 def fetch(client, url, allowed_hosts=None, deadline=None, can_fetch=None, pause=0):
@@ -66,16 +80,8 @@ def fetch(client, url, allowed_hosts=None, deadline=None, can_fetch=None, pause=
             response = get_response(client, url, deadline)
         except FetchError as error:
             return error.response, url, str(error)
-        except httpx.TimeoutException:
-            error = "time_limit" if deadline is not None and monotonic() >= deadline else "timeout"
-            return None, url, error
         except (httpx.RequestError, httpx.InvalidURL) as error:
-            cause = error
-            while cause is not None:
-                if isinstance(cause, ssl.SSLError):
-                    return None, url, "tls_error"
-                cause = cause.__cause__
-            return None, url, "connection_error" if isinstance(error, httpx.ConnectError) else "request_error"
+            return None, url, request_error(error, deadline)
 
         if response.status_code not in REDIRECT_CODES:
             return response, url, ""

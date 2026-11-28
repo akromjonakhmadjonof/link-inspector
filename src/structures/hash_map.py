@@ -18,9 +18,6 @@ class HashMap:
         bucket.append([key, value])
         self.count += 1
 
-        if self.count > len(self.buckets) * 0.75:
-            self._resize()
-
     def get(self, key, default=None):
         index = hash(key) % len(self.buckets)
 
@@ -50,15 +47,6 @@ class HashMap:
                 return pair[1]
 
         raise KeyError(key)
-
-    def _resize(self):
-        old_buckets = self.buckets
-        self.buckets = [[] for _ in range(len(old_buckets) * 2)]
-
-        self.count = 0
-        for bucket in old_buckets:
-            for key, value in bucket:
-                self.put(key, value)
 
     def keys(self):
         keys = []
