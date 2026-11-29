@@ -82,14 +82,12 @@ Visited-URL tracking prevents loops. Robots rules are downloaded each time.
 
 ## Evaluation
 
-The test suite covers URL rules, redirects, HTML links, queue order, duplicate
-jobs, cycles, source attribution, robots rules, retries and CSV output. Tests
-use simple functions, assertions and case lists with ordinary `for` loops.
-Mock responses keep the tests offline; fake clocks make deadline tests repeatable. Every test URL uses
-`akhmadjonoff.uz` or `www.akhmadjonoff.uz`.
-
-The crawler tests serve small HTML strings through HTTPX MockTransport using
-your domain URLs. They make no network requests and need no local server.
+There is one whole-process test: `tests/test_scan.py`. It runs a scan against
+mocked HTTP responses and reads the generated CSV. It checks working links,
+a 404, a PDF, an empty link, an excluded host, repeated destinations, a cycle
+back to the homepage, anchor text and source attribution. Buttons are ignored.
+The test makes no real network requests. It is a basic end-to-end check,
+not exhaustive edge-case coverage.
 
 The benchmark uses sizes 100, 250 and 500, sorted and shuffled insertion,
 seed 462 and three repetitions. It checks correctness before timing and
@@ -168,7 +166,7 @@ scan, 1 for checked links that are not working (including HTTP/network errors),
 and 2 when links were not checked, arguments are invalid, or there are
 report-writing failures. Use `python -m src.main --help` for all options.
 
-The automated suite blocks real HTTP transports and uses mocked responses.
+The automated test uses HTTPX MockTransport instead of real requests.
 Passing it does not establish production readiness for a hosted service:
 private-network destination protection and JavaScript-rendered link discovery
 are not implemented. The checker does not guess whether an HTTP 200 page is
