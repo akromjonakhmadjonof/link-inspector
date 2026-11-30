@@ -5,6 +5,7 @@ import httpx
 from src.crawler import run_scan
 
 
+def test_whole_scan(tmp_path):
     site = "https://akhmadjonoff.uz"
     requests = []
     pages = {
