@@ -19,6 +19,7 @@ class Robots:
                                           self.deadline, pause=0.1)
         if error:
             return False, "time_limit" if error == "time_limit" else "robots_unavailable"
+        # A missing robots file does not restrict crawling.
         if response.status_code in (404, 410):
             return True, ""
         if not 200 <= response.status_code < 300:

@@ -8,6 +8,7 @@ class HashMap:
 
     def put(self, key, value):
         index = hash(key) % len(self.buckets)
+        # Keys with the same bucket index share this list.
         bucket = self.buckets[index]
 
         for pair in bucket:

@@ -48,6 +48,7 @@ def main():
             keys.append(f"https://akhmadjonoff.uz/p/{number:06d}")
         queries = []
         expected = []
+        # Half the queries are present; half are absent.
         for number in range(size // 2):
             queries.append(keys[number])
             expected.append(True)
@@ -57,6 +58,7 @@ def main():
         for order in ("sorted", "shuffled"):
             insertion_order = keys.copy()
             if order == "shuffled":
+                # A fixed seed gives the same shuffle on each run.
                 Random(462).shuffle(insertion_order)
             for name in ("hash_set", "binary_search_tree"):
                 build_ms, lookup_ms = measure(name, insertion_order, queries, expected)

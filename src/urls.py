@@ -37,6 +37,7 @@ def normalize_url(url):
         address = parts.netloc.rsplit("@", 1)[0] + "@" + address
 
     path = parts.path or "/"
+    # Fragments refer to the same page and do not need another request.
     return urlunsplit((parts.scheme, address, path, parts.query, ""))
 
 

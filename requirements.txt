@@ -2,3 +2,5 @@ httpx
 beautifulsoup4
 pytest
 protego==0.7.0
+rich
+tzdata

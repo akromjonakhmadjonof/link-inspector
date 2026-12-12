@@ -6,6 +6,7 @@ class DirectedGraph:
     def __init__(self):
         self.outgoing = HashMap()
         self.edge_count = 0
+        # Keep every anchor occurrence, including repeated links.
         self.links = []
 
     def add_vertex(self, vertex):

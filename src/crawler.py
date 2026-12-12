@@ -2,6 +2,8 @@ from math import isfinite
 from time import monotonic, sleep
 from urllib.parse import urlsplit
 
+from bs4.exceptions import ParserRejectedMarkup
+
 from .checker import check_url, skipped_result
 from .parser import extract_anchors
 from .robots import Robots
@@ -22,6 +24,7 @@ def get_retry_delay(result):
         delay = float(result["retry_after"])
     except ValueError:
         return None
+    # Only accept short waits so one URL cannot hold up the scan.
     if 0 <= delay <= 5:
         return delay
     return None
@@ -57,6 +60,7 @@ def crawl(start_url, client, allowed_hosts=None, max_urls=1000, max_seconds=300)
         if error:
             results.put(url, skipped_result(url, error))
         else:
+            # Mark URLs before queuing them to prevent duplicate jobs.
             scheduled.add(url)
             queue.enqueue(url)
 
@@ -70,10 +74,12 @@ def crawl(start_url, client, allowed_hosts=None, max_urls=1000, max_seconds=300)
             remaining = max(0, deadline - monotonic())
             sleep(min(delay, remaining))
             result, html = check_url(url, client, robots, allowed_hosts, deadline)
+        # Keep the original URL as the key, even after a redirect.
         results.put(url, result)
         final_url = result["final_url"]
         graph.add_vertex(final_url)
         if url == start_url and result["status"] == "working":
+            # The starting page's final address defines the site to crawl.
             site_url = final_url
         if html is None or expanded.contains(final_url):
             continue
@@ -82,8 +88,15 @@ def crawl(start_url, client, allowed_hosts=None, max_urls=1000, max_seconds=300)
         ):
             continue
 
+        try:
+            links = extract_anchors(html, final_url)
+        except ParserRejectedMarkup:
+            result.update(status="not_checked", error="html_parse_error")
+            continue
+
         expanded.add(final_url)
-        for link in extract_anchors(html, final_url):
+        for link in links:
+            # Keep repeated anchors for the report, but check each URL once.
             graph.links.append(link)
             if not link["error"]:
                 graph.add_edge(final_url, link["target_url"])
@@ -93,17 +106,14 @@ def crawl(start_url, client, allowed_hosts=None, max_urls=1000, max_seconds=300)
 
 
 def run_scan(start_url, client, allowed_hosts=None, max_urls=1000, output="link_results.csv", max_seconds=300):
+    started = monotonic()
     graph, results = crawl(start_url, client, allowed_hosts, max_urls, max_seconds)
+    elapsed = monotonic() - started
     start_url = validate_start_url(start_url)
     path = report_path(urlsplit(start_url).hostname, output)
-    counts = write_report(graph, results, path)
+    counts = write_report(graph, results, path, start_url, elapsed)
     start_result = results.get(start_url)
     start_status = start_result["status"]
-    start_error = start_result["error"]
-    if start_status != "working":
-        print("Start page:", start_error)
-    elif not graph.links:
-        print("No anchor links found on the start page.")
     if counts["not_checked"] or start_status == "not_checked":
         return 2
     if counts["not_working"] or start_status == "not_working":

@@ -35,6 +35,7 @@ def get_response(client, url, deadline=None):
                 timeout[name] = remaining
     with client.stream("GET", url, follow_redirects=False, timeout=httpx.Timeout(**timeout)) as response:
         body = bytearray()
+        # Check the size after decompression, as chunks arrive.
         for chunk in response.iter_bytes():
             time_left(deadline)
             if len(body) + len(chunk) > MAX_RESPONSE_BYTES:
@@ -42,6 +43,7 @@ def get_response(client, url, deadline=None):
             body.extend(chunk)
         time_left(deadline)
         headers = response.headers.copy()
+        # The copied body is already decoded; do not decode it again.
         headers.pop("content-encoding", None)
         headers.pop("content-length", None)
         return httpx.Response(response.status_code, headers=headers,
@@ -68,6 +70,7 @@ def fetch(client, url, allowed_hosts=None, deadline=None, can_fetch=None, pause=
     while True:
         try:
             time_left(deadline)
+            # Apply host and robots rules to every redirect destination too.
             if not host_allowed(url, allowed_hosts):
                 return None, url, "outside_scope"
             if can_fetch is not None:

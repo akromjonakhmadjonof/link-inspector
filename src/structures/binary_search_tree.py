@@ -55,6 +55,7 @@ class BinarySearchTree:
             node = node.left if value < node.value else node.right
         if node is None:
             raise KeyError(value)
+        # Replace a two-child node with its next larger value.
         if node.left is not None and node.right is not None:
             parent = node
             successor = node.right
@@ -74,6 +75,7 @@ class BinarySearchTree:
 
     def to_list(self):
         values = []
+        # Use a stack to visit values in sorted order.
         stack = []
         node = self.root
         while node is not None or stack:

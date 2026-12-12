@@ -40,6 +40,7 @@ def check_url(url, client, robots=None, allowed_hosts=None, deadline=None):
     elif not response.content:
         result["error"] = "empty_response"
     elif result["content_type"] not in HTML_TYPES:
+        # This project checks HTML pages, so downloads do not count as working.
         result["error"] = "non_html_response"
     else:
         result["status"] = "working"

@@ -16,6 +16,9 @@ restricted pages and temporary failures also need different handling.
 
 Each anchor occurrence gets its own CSV row, including repeated destinations
 and working links. Network jobs are deduplicated separately.
+The terminal uses a Rich dashboard with the starting URL, scan outcome,
+total anchors, elapsed time, colored status bars, and the saved CSV path.
+The layout adapts to narrow terminals.
 
 ## Solution
 
@@ -46,7 +49,8 @@ find anchors and is not added as a synthetic link row.
 - `not_working`: HTTP/network error, empty or invalid link, empty response,
   or a non-HTML response. Error codes explain the result.
 - `not_checked`: excluded by host scope, robots or crawl limits, an unsupported
-  scheme such as `mailto:`, or a fragment-only destination such as `#section`.
+  scheme such as `mailto:`, a fragment-only destination such as `#section`,
+  or HTML that could not be parsed.
 
 `href` keeps the original attribute; `link_text` contains the text inside the
 anchor. Missing hrefs use `missing_href`; empty hrefs and `#` use `empty_link`.
@@ -61,6 +65,8 @@ in the terminal and produces a nonzero exit code without inventing an anchor.
 Text whitespace is normalized, and image-only anchors keep an empty text field.
 TLS errors use `tls_error`; connection failures use `connection_error`;
 other interrupted or invalid responses use `request_error`.
+If the HTML parser rejects a page, it uses `html_parse_error` and the scan
+continues. Its outgoing links remain unchecked, so the scan exits with code 2.
 
 ## Data Structures
 
@@ -85,7 +91,10 @@ Visited-URL tracking prevents loops. Robots rules are downloaded each time.
 There is one whole-process test: `tests/test_scan.py`. It runs a scan against
 mocked HTTP responses and reads the generated CSV. It checks working links,
 a 404, a PDF, an empty link, an excluded host, repeated destinations, a cycle
-back to the homepage, anchor text and source attribution. Buttons are ignored.
+back to the homepage, anchor text and source attribution. It also checks
+redirects, a successful retry, robots exclusions, base-relative URLs,
+unsupported schemes, missing and invalid hrefs, fragments, and recovery from
+malformed HTML. Buttons are ignored.
 The test makes no real network requests. It is a basic end-to-end check,
 not exhaustive edge-case coverage.
 
@@ -93,6 +102,14 @@ The benchmark uses sizes 100, 250 and 500, sorted and shuffled insertion,
 seed 462 and three repetitions. It checks correctness before timing and
 records median build and lookup times in milliseconds. Queries are half
 present and half absent. Both structures receive identical inputs.
+
+The December 12, 2026 readiness review passed on Python 3.13.2 in the existing
+environment and a fresh installation, including without system timezone data.
+The whole-process test, dependency checks, CLI validation, and 12-row benchmark
+passed. Additional temporary checks covered the custom data structures,
+URL/time limits, redirect loops, host restrictions, and malformed starting pages.
+This review used mocked HTTP responses; it made no live website requests.
+The project is ready for local use and demonstrations within the limits below.
 
 Live reports use `output/domain_YYYY-MM-DD_HH-MM-SS_link_results.csv`.
 The written report and presentation notes are kept in the sibling `steps`
@@ -103,6 +120,9 @@ folder as `REPORT.md` and `DEMO.md`, outside this repository.
 Only links in HTML anchors are discovered. JavaScript rendering, images,
 forms, authentication and fragment-target validation are outside this version.
 A timeout is `not_working` with error `timeout`; it does not prove that a page is missing.
+URL normalization removes fragments and default ports, but does not merge
+every equivalent spelling. Unicode and percent-encoded paths, or different
+URLs redirecting to the same page, can cause repeated requests.
 
 Robots rules are downloaded again before every page request, redirect hop,
 and retry; they are not cached. Robots rules and redirects can limit coverage. Protego parses the rules,
@@ -119,20 +139,19 @@ exclusions use `crawl_limit`. These scans are incomplete. The deadline is
 cooperative: an operating-system call or HTML parsing can finish after it;
 this is not a separate process forcibly terminated at an exact instant.
 
-Live testing is restricted to your domain and its canonical www address.
-The November 27, 2026 live check reached the homepage and resume PDF after
-following the robots redirect. The homepage has three `href="#"` social
-placeholders, which are reported as three separate `empty_link` rows.
-The resume PDF is reported as `non_html_response` with HTTP 200.
+Earlier live checks used `akhmadjonoff.uz`, its canonical www address, and
+`crawler-test.com`. Saved reports describe those scans; website content and
+robots rules can change.
 Placeholder links have no destination to request; JavaScript click behavior
 is not evaluated. They are not classified as HTTP 404 errors.
-The fixture tests use local files and does not claim those pages exist
-on the public website.
+The automated test uses inline mocked responses and does not claim those
+pages exist on the public website.
 
 ## How to Run
 
-Use Python 3.10 or newer. Final verification records the exact tested version
-in the external report.
+Use Python 3.10 or newer. The latest review used Python 3.13.2.
+The `tzdata` dependency supplies timezone data when the operating system does
+not provide it, including on Windows.
 
 ```bash
 python3 -m venv .venv
@@ -141,6 +160,8 @@ python -m pip install -r requirements.txt
 python -m pytest -q
 python -m benchmarks.lookup
 ```
+
+On Windows PowerShell, activate with `.venv\Scripts\Activate.ps1` instead.
 
 The benchmark writes `output/benchmark_YYYY-MM-DD_HH-MM-SS_lookup_results.csv` with 12 measured rows.
 
@@ -158,7 +179,8 @@ The command creates `output/` in the current working directory and names
 reports using the starting hostname, date/time in `America/New_York`, and result label:
 `output/crawler-test.com_2026-11-27_12-45-30_link_results.csv`.
 Use `--output audit.csv` to change the final label to `audit`.
-An explicit directory or absolute path is honored, with the same naming rule.
+A bare filename or `./audit.csv` goes into `output/`. A path such as
+`reports/audit.csv` or an absolute path uses that directory, with the same naming rule.
 A numeric suffix is added to the time when a filename already exists, so
 repeated runs do not overwrite previous reports. Generated reports are ignored
 by Git. Exit codes are 0 for a clean

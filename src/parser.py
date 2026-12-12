@@ -8,6 +8,7 @@ from .urls import resolve_url
 def extract_anchors(html, page_url):
     soup = BeautifulSoup(html, "html.parser")
     base_url = page_url
+    # A base tag changes relative destinations, but not the source page.
     for base in soup.find_all("base", href=True):
         resolved = resolve_url(base["href"], page_url)
         if resolved is not None:
